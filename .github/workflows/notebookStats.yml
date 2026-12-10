@@ -4,7 +4,7 @@ name: notebook stats
 # so the "receipts" card on your profile is never more than a few hours old.
 on:
   schedule:
-    - cron: "17 */6 * * *"   # every 6 hours
+    - cron: "17 */2 * * *"   # every 2 hours
   workflow_dispatch:          # "Run workflow" button in the Actions tab
   push:
     branches: [main]
