@@ -1,4 +1,4 @@
-"""Draws the "receipts" card (contribution total and streaks) for the profile README from the public contribution calendar.
+"""Draws the "receipts" card: a printed receipt of contributions and streaks for the profile README from the public contribution calendar.
 
 Runs in GitHub Actions (see .github/workflows/notebook-stats.yml). Standard library only.
 Reads the same calendar your profile shows, so the numbers always match it.
@@ -8,7 +8,7 @@ Reads the same calendar your profile shows, so the numbers always match it.
 """
 import datetime as dt
 import html as H
-import json, math, os, random, re, sys, urllib.request
+import hashlib, json, math, os, random, re, sys, urllib.request
 
 USER = os.environ.get("GH_USER", "MoheebAbusamra")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -82,6 +82,7 @@ def width(text, font, size):
 class Svg:
     def __init__(s, w, h, title):
         s.w, s.h, s.title, s.parts, s.defs = w, h, title, [], []
+    css_extra = ""
     def add(s, x): s.parts.append(x)
     def text(s, x, y, t, font, size, fill, anchor="start", rot=None, cls="in", delay=0):
         a = f' text-anchor="{anchor}"' if anchor != "start" else ""
@@ -93,7 +94,7 @@ class Svg:
         css = (".ink{stroke-dasharray:1;animation:ink 1s cubic-bezier(.6,0,.3,1) both}@keyframes ink{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}"
                ".in{animation:in .6s ease both}@keyframes in{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}"
                ".cell{animation:cell .4s ease both}@keyframes cell{from{opacity:0}to{opacity:1}}"
-               "@media (prefers-reduced-motion:reduce){*{animation:none!important}}")
+               "@media (prefers-reduced-motion:reduce){*{animation:none!important}}" + s.css_extra)
         return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{s.w}" height="{s.h}" viewBox="0 0 {s.w} {s.h}" role="img" aria-label="{H.escape(s.title)}">'
                 f'<title>{H.escape(s.title)}</title><style>{faces}{css}</style><defs>{"".join(s.defs)}</defs>{"".join(s.parts)}</svg>')
 
@@ -131,12 +132,13 @@ def pen(paths, color, w=2, delay=0, op=1):
         for i, d in enumerate(paths))
 
 # ------------------------------------------------------------------ card
-def card(theme, days, total, cur, cur_rng, best, best_rng, updated):
+def card(theme, info):
     t = PAL[theme]
-    W, Hh = 840, 158
+    W, Hh = 840, 358
     r = random.Random(5)
-    s = Svg(W, Hh, f"{total} contributions in the last year. Current streak {cur} days ({fmt(cur_rng)}). "
-                   f"Longest streak {best} days ({fmt(best_rng)}). Updated {updated}.")
+    total, cur, cur_rng, best, best_rng = info["total"], info["cur"], info["cur_rng"], info["best"], info["best_rng"]
+    s = Svg(W, Hh, f"Receipt: {total} contributions in the last year, {info['active']} active days, "
+                   f"current streak {cur} days ({fmt(cur_rng)}), longest streak {best} days ({fmt(best_rng)}). Printed {info['printed']}.")
     s.defs.append(f'<pattern id="dg" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="{t["dots"]}"/></pattern>')
     s.add(f'<rect x="3" y="3" width="{W-6}" height="{Hh-6}" rx="16" fill="{t["paper"]}"/><rect x="3" y="3" width="{W-6}" height="{Hh-6}" rx="16" fill="url(#dg)"/>')
     border = []
@@ -144,29 +146,101 @@ def card(theme, days, total, cur, cur_rng, best, best_rng, updated):
         border += rough_line(r, a, b, c, d, 1.8, 1.4)
     s.add(pen(border, t["ink"], 1.5, 0, .5))
 
-    # title row
-    s.add(s.text(34, 56, "the receipts", "H", 40, t["ink"]))
-    tw = width("the receipts", "H", 40)
-    s.add(pen(rough_line(r, 36, 66, 34 + tw, 63, 2, 1), t["stroke"], 2.6, .3))
-    s.add(s.text(W - 36, 54, f"// updated {updated}", "M", 12, t["muted"], anchor="end", delay=.2))
+    # ---- left page: handwritten summary
+    s.add(s.text(34, 58, "the receipts", "H", 42, t["ink"]))
+    tw = width("the receipts", "H", 42)
+    s.add(pen(rough_line(r, 36, 69, 34 + tw, 66, 2, 1), t["stroke"], 2.6, .3))
+    s.add(s.text(36, 96, "// reprinted every few hours", "M", 12, t["muted"], delay=.2))
+    s.add(s.text(34, 158, f"{total} contributions", "H", 38, t["ink"], delay=.4))
+    s.add(s.text(34, 200, f"& a {cur}-day streak" if cur else "& a fresh start", "H", 38, t["accent"], delay=.55))
 
-    # three numbers in one row: big handwritten figure, label and dates beside it
-    blocks = [(str(total), "contributions", "last 12 months", t["ink"]),
-              (str(cur), "day streak", fmt(cur_rng), t["accent"]),
-              (str(best), "longest streak", fmt(best_rng), t["ink"])]
-    col = (W - 72) / 3
-    for i, (num, lab, sub, c) in enumerate(blocks):
-        x = 36 + i * col
-        nw = width(num, "H", 60)
-        s.add(s.text(x - 2, 128, num, "H", 60, c, delay=.25 + i * .1))
-        s.add(s.text(x + nw + 12, 108, lab, "MM", 12.5, t["ink"], delay=.35 + i * .1))
-        s.add(s.text(x + nw + 12, 127, sub, "M", 11, t["muted"], delay=.4 + i * .1))
-        if i == 1:
-            sx = x + nw + 12
-            note = "still going!" if cur and days[-1][1] > 0 else ("ship something today" if cur else "start one today")
-            s.add(s.text(sx + 4, 84, note, "H", 21, t["note"], rot=-4, delay=1.4))
-            arc = [(sx, 76), (sx - 10, 80), (sx - 18, 90)]
-            s.add(pen(curve(r, arc, .4) + head(r, arc[-1], arc[-2], 7), t["note"], 1.5, 1.6))
+    # ---- the receipt, printing out of a slot
+    rx0, rw = 452, 352
+    slot_y = 22
+    ink, faint = "#1A1617", "#7A6E70"
+    paper = "#FFFDF8"
+    rows = []      # (y, left, right, font, size, color, kind)
+    y = 70
+    rows.append((y, "MOHEEB ABUSAMRA", None, "MM", 14, ink, "center")); y += 18
+    rows.append((y, f"CAIRO, EG  |  {info['printed'].upper()}", None, "M", 10.5, faint, "center")); y += 14
+    rows.append((y, None, None, None, None, None, "dash")); y += 22
+    items = [("CONTRIBUTIONS (12 MO)", str(total)),
+             ("ACTIVE DAYS", str(info["active"])),
+             (f"BEST DAY ({info['best_day'].strftime('%b').upper()} {info['best_day'].day})", str(info["best_day_n"])),
+             ("CURRENT STREAK", f"{cur} DAYS"),
+             ("LONGEST STREAK", f"{best} DAYS")]
+    streak_y = None
+    for lab, val in items:
+        rows.append((y, lab, val, "M", 12, ink, "item"))
+        if lab == "CURRENT STREAK":
+            streak_y = y
+        y += 21
+    y -= 4
+    rows.append((y, None, None, None, None, None, "dash")); y += 24
+    rows.append((y, "TOTAL", str(total), "MM", 14.5, ink, "item")); y += 12
+    rows.append((y, None, None, None, None, None, "double")); y += 22
+    rows.append((y, "THANK YOU, COME AGAIN", None, "MM", 11, ink, "center")); y += 10
+    bar_y = y
+    y += 30
+    bottom = y + 8
+
+    body = []
+    # paper with a torn zigzag bottom
+    zz, step = [], 8
+    x = rx0
+    up = True
+    while x < rx0 + rw:
+        zz.append(f"L{x:.1f} {bottom - (0 if up else 6)}")
+        x += step; up = not up
+    zz.append(f"L{rx0+rw} {bottom}")
+    body.append(f'<path d="M{rx0} {slot_y+6} H{rx0+rw} V{bottom} {" ".join(reversed(zz))} Z" fill="{paper}"/>')
+    for (yy, lab, val, font, size, col, kind) in rows:
+        cx = rx0 + rw / 2
+        if kind == "center":
+            body.append(f'<text x="{cx}" y="{yy}" font-family="{font}" font-size="{size}" fill="{col}" text-anchor="middle">{H.escape(lab)}</text>')
+        elif kind == "item":
+            lx, rxx = rx0 + 22, rx0 + rw - 22
+            body.append(f'<text x="{lx}" y="{yy}" font-family="{font}" font-size="{size}" fill="{col}">{H.escape(lab)}</text>')
+            body.append(f'<text x="{rxx}" y="{yy}" font-family="{font}" font-size="{size}" fill="{col}" text-anchor="end">{H.escape(val)}</text>')
+            a = lx + width(lab, font, size) + 8
+            b = rxx - width(val, font, size) - 8
+            if b > a:
+                body.append(f'<path d="M{a:.1f} {yy-3} H{b:.1f}" stroke="{ink}" stroke-width="1.2" stroke-dasharray="1 4" stroke-linecap="round" opacity=".45"/>')
+        elif kind == "dash":
+            body.append(f'<path d="M{rx0+18} {yy} H{rx0+rw-18}" stroke="{ink}" stroke-width="1" stroke-dasharray="5 4" opacity=".55"/>')
+        elif kind == "double":
+            body.append(f'<path d="M{rx0+18} {yy} H{rx0+rw-18} M{rx0+18} {yy+4} H{rx0+rw-18}" stroke="{ink}" stroke-width="1" opacity=".7"/>')
+    # barcode, the same for every print (derived from the username)
+    digest = hashlib.sha256(USER.encode()).digest()
+    bx = rx0 + 70
+    for k, byte in enumerate(digest):
+        w = 1 + byte % 3
+        if bx + w > rx0 + rw - 70:
+            break
+        if k % 2 == 0:
+            body.append(f'<rect x="{bx}" y="{bar_y}" width="{w}" height="26" fill="{ink}"/>')
+        bx += w + 1 + (byte >> 4) % 2
+    rh = bottom - slot_y
+    s.defs.append(f'<clipPath id="below"><rect x="{rx0-20}" y="{slot_y+6}" width="{rw+40}" height="{Hh}"/></clipPath>'
+                  f'<filter id="rs" x="-10%" y="-5%" width="120%" height="120%"><feDropShadow dx="0" dy="6" stdDeviation="7" flood-color="#000" flood-opacity="{.12 if theme == "light" else .5}"/></filter>')
+    s.add(f'<g clip-path="url(#below)"><g filter="url(#rs)" style="animation:print 2.6s steps(13,end) .6s both">{"".join(body)}</g></g>')
+    # the printer slot it comes out of
+    s.add(f'<rect x="{rx0-16}" y="{slot_y}" width="{rw+32}" height="12" rx="6" fill="{ink if theme == "light" else "#0B0809"}"/>'
+          f'<rect x="{rx0-6}" y="{slot_y+5}" width="{rw+12}" height="2.5" rx="1.2" fill="#000" opacity=".55"/>')
+    s.css_extra = f"@keyframes print{{from{{transform:translateY(-{rh}px)}}to{{transform:translateY(0)}}}}"
+
+    # ---- a note pointing at the streak line
+    if streak_y:
+        if not cur:
+            note = "ship something today!"
+        else:
+            note = "still going!" if info["today_n"] > 0 else "keep it alive today!"
+        nx, ny = 236, streak_y + 34
+        s.add(s.text(nx, ny + 22, note, "H", 24, t["note"], rot=-4, delay=3.4))
+        sx = nx + width(note, "H", 24) + 8
+        ex_ = rx0 - 10
+        arc = [(sx, ny + 14), ((sx + ex_) / 2, ny - 2), (ex_, streak_y - 4)]
+        s.add(pen(curve(r, arc, .6) + head(r, arc[-1], arc[-2], 9), t["note"], 1.8, 3.6))
     return s.render()
 
 def main():
@@ -176,17 +250,20 @@ def main():
         page = fetch(USER)
     days, total = parse(page)
     cur, cur_rng, best, best_rng = streaks(days)
+    bd = max(days, key=lambda x: (x[1], x[0]))
     try:
         from zoneinfo import ZoneInfo
         now = dt.datetime.now(ZoneInfo("Africa/Cairo"))
     except Exception:
         now = dt.datetime.utcnow()
-    updated = now.strftime("%b ") + str(now.day) + now.strftime(", %Y")
+    info = dict(total=total, cur=cur, cur_rng=cur_rng, best=best, best_rng=best_rng,
+                active=sum(1 for _, c, _ in days if c > 0), best_day=bd[0], best_day_n=bd[1],
+                today_n=days[-1][1], printed=now.strftime("%b ") + str(now.day) + now.strftime(" %Y  %H:%M"))
     os.makedirs(OUT, exist_ok=True)
     for theme in PAL:
         with open(os.path.join(OUT, f"notebook-stats-{theme}.svg"), "w", encoding="utf-8") as f:
-            f.write(card(theme, days, total, cur, cur_rng, best, best_rng, updated))
-    print(f"total={total} streak={cur} ({fmt(cur_rng)}) longest={best} ({fmt(best_rng)}) last_day={days[-1][0]}")
+            f.write(card(theme, info))
+    print(f"total={total} active={info['active']} best_day={bd[0]}:{bd[1]} streak={cur} ({fmt(cur_rng)}) longest={best} ({fmt(best_rng)})")
 
 if __name__ == "__main__":
     main()
