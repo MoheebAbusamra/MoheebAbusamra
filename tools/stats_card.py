@@ -134,6 +134,8 @@ def pen(paths, color, w=2, delay=0, op=1):
 
 
 ROLL_STEPS = 12   # how many digits each wheel passes before it settles
+CYCLE = 14.0      # seconds: print, roll, stay readable, drop away, print again
+PRINT_START, PRINT_LEN = .6, 2.4
 
 def rolling(s, val, right_x, y, font, size, col, idx):
     """Right-aligned value whose digits spin like an odometer and settle on the real number.
@@ -142,12 +144,11 @@ def rolling(s, val, right_x, y, font, size, col, idx):
         s.roll_dists = set()
     lh = round(size * 1.35)
     dist = lh * (ROLL_STEPS - 1)
-    s.roll_dists.add(dist)
     x0 = right_x - width(val, font, size)
     cid = f"roll{idx}"
     s.defs.append(f'<clipPath id="{cid}"><rect x="{x0-2:.1f}" y="{y - size * .86:.1f}" width="{width(val, font, size)+4:.1f}" height="{size * .86 + 3:.1f}"/></clipPath>')
     out = [f'<g clip-path="url(#{cid})">']
-    start = 3.1 + idx * .22
+    start = PRINT_LEN + .25 + idx * .22          # seconds into the cycle
     digits = [c for c in val if c.isdigit()]
     seen = 0
     for i, ch in enumerate(val):
@@ -161,7 +162,10 @@ def rolling(s, val, right_x, y, font, size, col, idx):
         strip = "".join(
             f'<text x="{x:.1f}" y="{y - (ROLL_STEPS - 1 - k) * lh}" font-family="{font}" font-size="{size}" fill="{col}">{(target - (ROLL_STEPS - 1 - k)) % 10}</text>'
             for k in range(ROLL_STEPS))
-        out.append(f'<g style="animation:roll{dist} {dur:.2f}s cubic-bezier(.2,.7,.2,1) {start:.2f}s both">{strip}</g>')
+        a, b = start / CYCLE * 100, (start + dur) / CYCLE * 100
+        name = f"r{dist}_{int(a*10)}_{int(b*10)}"
+        s.roll_dists.add((name, dist, a, b))
+        out.append(f'<g style="animation:{name} {CYCLE}s {PRINT_START}s infinite both">{strip}</g>')
     out.append("</g>")
     return "".join(out)
 
@@ -256,12 +260,24 @@ def card(theme, info):
     rh = bottom - slot_y
     s.defs.append(f'<clipPath id="below"><rect x="{rx0-20}" y="{slot_y+6}" width="{rw+40}" height="{Hh}"/></clipPath>'
                   f'<filter id="rs" x="-10%" y="-5%" width="120%" height="120%"><feDropShadow dx="0" dy="6" stdDeviation="7" flood-color="#000" flood-opacity="{.12 if theme == "light" else .5}"/></filter>')
-    s.add(f'<g clip-path="url(#below)"><g filter="url(#rs)" style="animation:print 2.6s steps(13,end) .6s both">{"".join(body)}</g></g>')
+    s.add(f'<g clip-path="url(#below)"><g filter="url(#rs)" style="animation:print {CYCLE}s {PRINT_START}s infinite both">{"".join(body)}</g></g>')
     # the printer slot it comes out of
     s.add(f'<rect x="{rx0-16}" y="{slot_y}" width="{rw+32}" height="12" rx="6" fill="{ink if theme == "light" else "#0B0809"}"/>'
           f'<rect x="{rx0-6}" y="{slot_y+5}" width="{rw+12}" height="2.5" rx="1.2" fill="#000" opacity=".55"/>')
-    s.css_extra = (f"@keyframes print{{from{{transform:translateY(-{rh}px)}}to{{transform:translateY(0)}}}}"
-                   + "".join(f"@keyframes roll{k}{{from{{transform:translateY({k}px)}}to{{transform:translateY(0)}}}}" for k in sorted(s.roll_dists)))
+    p_end = PRINT_LEN / CYCLE * 100
+    drop_a, drop_b = (CYCLE - 2.0) / CYCLE * 100, (CYCLE - .9) / CYCLE * 100
+    s.css_extra = (
+        "@keyframes print{"
+        f"0%{{transform:translateY(-{rh}px);opacity:1;animation-timing-function:steps(12,end)}}"
+        f"{p_end:.2f}%{{transform:translateY(0);opacity:1}}"
+        f"{drop_a:.2f}%{{transform:translateY(0);opacity:1;animation-timing-function:cubic-bezier(.55,0,.85,.35)}}"
+        f"{drop_b:.2f}%{{transform:translateY({Hh}px) rotate(3deg);opacity:0}}"
+        f"{drop_b+.01:.2f}%{{transform:translateY(-{rh}px);opacity:1}}"
+        f"100%{{transform:translateY(-{rh}px);opacity:1}}}}"
+        + "".join(
+            f"@keyframes {n}{{0%{{transform:translateY({d}px)}}{a:.2f}%{{transform:translateY({d}px);animation-timing-function:cubic-bezier(.2,.7,.2,1)}}"
+            f"{b:.2f}%{{transform:translateY(0)}}100%{{transform:translateY(0)}}}}"
+            for n, d, a, b in sorted(s.roll_dists)))
 
     # ---- a note pointing at the streak line
     if streak_y:
