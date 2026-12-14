@@ -83,6 +83,7 @@ class Svg:
     def __init__(s, w, h, title):
         s.w, s.h, s.title, s.parts, s.defs = w, h, title, [], []
     css_extra = ""
+    roll_dists = None
     def add(s, x): s.parts.append(x)
     def text(s, x, y, t, font, size, fill, anchor="start", rot=None, cls="in", delay=0):
         a = f' text-anchor="{anchor}"' if anchor != "start" else ""
@@ -131,10 +132,43 @@ def pen(paths, color, w=2, delay=0, op=1):
         f'opacity="{op if i % 2 == 0 else op*.75:.2f}" pathLength="1" class="ink" style="animation-delay:{delay + i*.06:.2f}s"/>'
         for i, d in enumerate(paths))
 
+
+ROLL_STEPS = 12   # how many digits each wheel passes before it settles
+
+def rolling(s, val, right_x, y, font, size, col, idx):
+    """Right-aligned value whose digits spin like an odometer and settle on the real number.
+    Letters (like DAYS) stay put; each digit wheel to the right spins a little longer."""
+    if s.roll_dists is None:
+        s.roll_dists = set()
+    lh = round(size * 1.35)
+    dist = lh * (ROLL_STEPS - 1)
+    s.roll_dists.add(dist)
+    x0 = right_x - width(val, font, size)
+    cid = f"roll{idx}"
+    s.defs.append(f'<clipPath id="{cid}"><rect x="{x0-2:.1f}" y="{y - size * .86:.1f}" width="{width(val, font, size)+4:.1f}" height="{size * .86 + 3:.1f}"/></clipPath>')
+    out = [f'<g clip-path="url(#{cid})">']
+    start = 3.1 + idx * .22
+    digits = [c for c in val if c.isdigit()]
+    seen = 0
+    for i, ch in enumerate(val):
+        x = x0 + width(val[:i], font, size)
+        if not ch.isdigit():
+            out.append(f'<text x="{x:.1f}" y="{y}" font-family="{font}" font-size="{size}" fill="{col}">{H.escape(ch)}</text>')
+            continue
+        target = int(ch)
+        seen += 1
+        dur = 1.0 + (seen - 1) * .35
+        strip = "".join(
+            f'<text x="{x:.1f}" y="{y - (ROLL_STEPS - 1 - k) * lh}" font-family="{font}" font-size="{size}" fill="{col}">{(target - (ROLL_STEPS - 1 - k)) % 10}</text>'
+            for k in range(ROLL_STEPS))
+        out.append(f'<g style="animation:roll{dist} {dur:.2f}s cubic-bezier(.2,.7,.2,1) {start:.2f}s both">{strip}</g>')
+    out.append("</g>")
+    return "".join(out)
+
 # ------------------------------------------------------------------ card
 def card(theme, info):
     t = PAL[theme]
-    W, Hh = 840, 358
+    W, Hh = 840, 314
     r = random.Random(5)
     total, cur, cur_rng, best, best_rng = info["total"], info["cur"], info["cur_rng"], info["best"], info["best_rng"]
     s = Svg(W, Hh, f"Receipt: {total} contributions in the last year, {info['active']} active days, "
@@ -150,9 +184,8 @@ def card(theme, info):
     s.add(s.text(34, 58, "the receipts", "H", 42, t["ink"]))
     tw = width("the receipts", "H", 42)
     s.add(pen(rough_line(r, 36, 69, 34 + tw, 66, 2, 1), t["stroke"], 2.6, .3))
-    s.add(s.text(36, 96, "// reprinted every few hours", "M", 12, t["muted"], delay=.2))
-    s.add(s.text(34, 158, f"{total} contributions", "H", 38, t["ink"], delay=.4))
-    s.add(s.text(34, 200, f"& a {cur}-day streak" if cur else "& a fresh start", "H", 38, t["accent"], delay=.55))
+    s.add(s.text(34, 132, f"{total} contributions", "H", 38, t["ink"], delay=.4))
+    s.add(s.text(34, 174, f"& a {cur}-day streak" if cur else "& a fresh start", "H", 38, t["accent"], delay=.55))
 
     # ---- the receipt, printing out of a slot
     rx0, rw = 452, 352
@@ -164,9 +197,7 @@ def card(theme, info):
     rows.append((y, "MOHEEB ABUSAMRA", None, "MM", 14, ink, "center")); y += 18
     rows.append((y, f"CAIRO, EG  |  {info['printed'].upper()}", None, "M", 10.5, faint, "center")); y += 14
     rows.append((y, None, None, None, None, None, "dash")); y += 22
-    items = [("CONTRIBUTIONS (12 MO)", str(total)),
-             ("ACTIVE DAYS", str(info["active"])),
-             (f"BEST DAY ({info['best_day'].strftime('%b').upper()} {info['best_day'].day})", str(info["best_day_n"])),
+    items = [("ACTIVE DAYS", str(info["active"])),
              ("CURRENT STREAK", f"{cur} DAYS"),
              ("LONGEST STREAK", f"{best} DAYS")]
     streak_y = None
@@ -177,7 +208,7 @@ def card(theme, info):
         y += 21
     y -= 4
     rows.append((y, None, None, None, None, None, "dash")); y += 24
-    rows.append((y, "TOTAL", str(total), "MM", 14.5, ink, "item")); y += 12
+    rows.append((y, "TOTAL CONTRIBUTIONS", str(total), "MM", 14.5, ink, "item")); y += 12
     rows.append((y, None, None, None, None, None, "double")); y += 22
     rows.append((y, "THANK YOU, COME AGAIN", None, "MM", 11, ink, "center")); y += 10
     bar_y = y
@@ -194,6 +225,7 @@ def card(theme, info):
         x += step; up = not up
     zz.append(f"L{rx0+rw} {bottom}")
     body.append(f'<path d="M{rx0} {slot_y+6} H{rx0+rw} V{bottom} {" ".join(reversed(zz))} Z" fill="{paper}"/>')
+    roll_i = 0
     for (yy, lab, val, font, size, col, kind) in rows:
         cx = rx0 + rw / 2
         if kind == "center":
@@ -201,7 +233,8 @@ def card(theme, info):
         elif kind == "item":
             lx, rxx = rx0 + 22, rx0 + rw - 22
             body.append(f'<text x="{lx}" y="{yy}" font-family="{font}" font-size="{size}" fill="{col}">{H.escape(lab)}</text>')
-            body.append(f'<text x="{rxx}" y="{yy}" font-family="{font}" font-size="{size}" fill="{col}" text-anchor="end">{H.escape(val)}</text>')
+            body.append(rolling(s, val, rxx, yy, font, size, col, roll_i))
+            roll_i += 1
             a = lx + width(lab, font, size) + 8
             b = rxx - width(val, font, size) - 8
             if b > a:
@@ -227,15 +260,13 @@ def card(theme, info):
     # the printer slot it comes out of
     s.add(f'<rect x="{rx0-16}" y="{slot_y}" width="{rw+32}" height="12" rx="6" fill="{ink if theme == "light" else "#0B0809"}"/>'
           f'<rect x="{rx0-6}" y="{slot_y+5}" width="{rw+12}" height="2.5" rx="1.2" fill="#000" opacity=".55"/>')
-    s.css_extra = f"@keyframes print{{from{{transform:translateY(-{rh}px)}}to{{transform:translateY(0)}}}}"
+    s.css_extra = (f"@keyframes print{{from{{transform:translateY(-{rh}px)}}to{{transform:translateY(0)}}}}"
+                   + "".join(f"@keyframes roll{k}{{from{{transform:translateY({k}px)}}to{{transform:translateY(0)}}}}" for k in sorted(s.roll_dists)))
 
     # ---- a note pointing at the streak line
     if streak_y:
-        if not cur:
-            note = "ship something today!"
-        else:
-            note = "still going!" if info["today_n"] > 0 else "keep it alive today!"
-        nx, ny = 236, streak_y + 34
+        note = "still going!" if cur else "next streak loading..."
+        nx, ny = 236, streak_y + 46
         s.add(s.text(nx, ny + 22, note, "H", 24, t["note"], rot=-4, delay=3.4))
         sx = nx + width(note, "H", 24) + 8
         ex_ = rx0 - 10

@@ -18,6 +18,6 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/notebook-stats-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="./assets/notebook-stats-light.svg">
-  <img alt="A printed receipt of my GitHub activity: contributions in the last year, active days, best day, current and longest streak. Reprinted every few hours." src="./assets/notebook-stats-light.svg" width="100%">
+  <img alt="A printed receipt of my GitHub activity: active days, current and longest streak, and total contributions in the last year." src="./assets/notebook-stats-light.svg" width="100%">
 </picture>
 </p>
